@@ -103,13 +103,29 @@ class Bruecke:
 
     def wegraeumen(self, ort, name):
         """Datei in den Sammelordner Papierkorb des Agentenkontos verschieben."""
-        self.verschieben(ort, ':' + PAPIERKORB, name)
+        _nachziehen(self, ort, ':' + PAPIERKORB, name)
 
     def verschieben(self, von, nach, name, leeren=False):
         von_id, von_pfad = teilen(von)
         ordner_id, pfad = teilen(nach)
         return self.aufruf('verschieben', von_id=von_id, von_pfad=von_pfad, ordner_id=ordner_id,
                            pfad=pfad, name=name, leeren=leeren).get('id')
+
+
+def _nachziehen(bruecke, ist, soll, name, leeren=False):
+    """Datei von ist nach soll verschieben. Fehlt sie am alten Ort, kann ein
+    frueherer Lauf sie schon verschoben haben, ohne dass die Notiz gespeichert
+    wurde: liegt sie am Ziel, gilt sie als verschoben (die Bruecke bewegt sie
+    dabei auf denselben Ordner, also nicht)."""
+    try:
+        return bruecke.verschieben(ist, soll, name, leeren=leeren)
+    except DriveFehler as e:
+        if not re.match(r'(Ordner|Datei) fehlt', str(e)):
+            raise
+        try:
+            return bruecke.verschieben(soll, soll, name)
+        except DriveFehler:
+            raise e
 
 
 def dateiname(meta, name):
@@ -197,8 +213,8 @@ def _anhaenge_abgleichen(n, soll, lokal, bruecke):
     sammel = ist.startswith(':%s/' % SAMMELORDNER)
     ids = {}
     for i, name in enumerate(namen):
-        ids[os.path.basename(name)] = bruecke.verschieben(
-            ist, soll, dateiname(n.meta, name), leeren=sammel and i == len(namen) - 1)
+        ids[os.path.basename(name)] = _nachziehen(
+            bruecke, ist, soll, dateiname(n.meta, name), leeren=sammel and i == len(namen) - 1)
     n.meta['drive'] = soll
     _ids_merken(n.meta, ids)
     return 'verschoben'
@@ -234,7 +250,7 @@ def _mail_abgleichen(n, soll, lokal, bruecke):
             n.meta['mail_pdf_id'] = fid
         return 'hoch'
     # Die Bruecke loescht den Sammelordner nur, wenn er danach leer ist.
-    fid = bruecke.verschieben(ist, soll, name, leeren=ist.startswith(':%s/' % SAMMELORDNER))
+    fid = _nachziehen(bruecke, ist, soll, name, leeren=ist.startswith(':%s/' % SAMMELORDNER))
     n.meta['mail_pdf'] = soll
     if fid:
         n.meta['mail_pdf_id'] = fid
@@ -257,7 +273,7 @@ def _dauerhaft_abgleichen(n, soll_d, lokal, bruecke):
         return 'verschoben'
     if ist:
         for name in namen + ([pdf] if n.meta.get('mail_pdf') else []):
-            bruecke.verschieben(ist, soll_d, name)
+            _nachziehen(bruecke, ist, soll_d, name)
         n.meta['drive_dauerhaft'] = soll_d
         return 'verschoben'
     seite = os.path.join(lokal, mail.MAIL_SEITE)

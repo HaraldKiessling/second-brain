@@ -42,7 +42,12 @@ jobs:
     env:
       MIT_DRIVE: ${{ secrets.DRIVE_SKRIPT_URL != '' }}
     steps:
+      # Ohne ref holt checkout den Stand beim Start des Workflows. Der
+      # Gmail-Job laeuft aber nach dem GMX-Job und muss auf dessen Commit
+      # aufbauen, sonst kollidieren Index und Protokoll beim Speichern.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -92,7 +97,17 @@ jobs:
           git add -A
           git diff --cached --quiet && exit 0
           git commit -q -m "mail: Abruf ${{ inputs.konto }} ($(date -u +%F))"
-          for i in 1 2 3; do git pull -q --rebase && git push -q && exit 0; sleep $((i * 5)); done
+          for i in 1 2 3; do
+            if git pull -q --rebase; then
+              git push -q && exit 0
+            else
+              # Konflikt mit einer Aenderung aus der Web-App: Rebase abbrechen,
+              # damit der naechste Versuch sauber startet.
+              git rebase --abort || true
+            fi
+            sleep $((i * 5))
+          done
+          echo "::error::Ergebnis konnte nicht gespeichert werden (Konflikt mit neueren Aenderungen)."
           exit 1
       - uses: actions/upload-artifact@v4
         with:

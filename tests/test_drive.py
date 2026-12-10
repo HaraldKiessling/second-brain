@@ -253,3 +253,51 @@ def test_dauerhaft_ohne_lokale_dateien_wird_nachgeholt(repo, tmp_path):
     meta = {'quelle': 'gmx', 'dauerhaft': 'Immobilien', 'anhaenge': ['a.pdf']}
     assert mail._dauerhaft_offen(meta)
     assert not mail._dauerhaft_offen(dict(meta, drive_dauerhaft='X:Immobilien'))
+
+
+class FakeDrive(Fake):
+    """Merkt sich, welche Datei in welchem Ordner liegt, wie die Bruecke."""
+
+    def __init__(self, liegt):
+        super().__init__()
+        self.liegt = dict(liegt)  # name -> "<id>:<pfad>"
+
+    def __call__(self, daten):
+        daten = dict(daten)
+        assert daten.pop('schluessel') == 'geheim'
+        self.aufrufe.append(daten)
+        if daten['aktion'] == 'verschieben':
+            von = '%s:%s' % (daten['von_id'], daten['von_pfad'])
+            if self.liegt.get(daten['name']) != von:
+                return {'ok': False, 'fehler': 'Ordner fehlt: x'}
+            self.liegt[daten['name']] = '%s:%s' % (daten['ordner_id'], daten['pfad'])
+        return {'ok': True, 'id': 'f1'}
+
+
+def _eingeordnet_aber_drive_veraltet(repo, nid='2026-10-28-irgendwo-vertrag'):
+    """Ein frueherer Lauf hat die Datei verschoben, die Notiz aber nicht gespeichert."""
+    os.makedirs(os.path.join(repo, 'notizen', '2026', 'edv'), exist_ok=True)
+    with open(os.path.join(repo, 'notizen', '2026', 'edv', nid + '.md'), 'w', encoding='utf-8') as fh:
+        fh.write(nz.schreiben(nz.Notiz(
+            {'id': nid, 'erstellt': '2026-10-28', 'quelle': 'gmx', 'personen': ['anna'],
+             'themen': ['edv'], 'ablage': '0-2026/31 EDV/vertraege', 'anhaenge': ['vertrag.pdf'],
+             'drive': ':Second Brain Eingang/' + nid}, '# Vertrag\n')))
+    return nid
+
+
+def test_schon_verschobene_datei_wird_nur_nachgetragen(repo):
+    nid = _eingeordnet_aber_drive_veraltet(repo)
+    f = FakeDrive({'2026-10-28 vertrag.pdf': EDV + ':vertraege'})
+    assert drive.abgleichen(repo, f.bruecke) == (0, 1)
+    assert notiz(repo, 'notizen', '2026', 'edv', nid + '.md').meta['drive'] == EDV + ':vertraege'
+    assert f.liegt == {'2026-10-28 vertrag.pdf': EDV + ':vertraege'}
+    # danach ist nichts mehr zu tun
+    f.aufrufe.clear()
+    assert drive.abgleichen(repo, f.bruecke) == (0, 0) and f.aufrufe == []
+
+
+def test_verlorene_datei_bleibt_ein_fehler(repo):
+    nid = _eingeordnet_aber_drive_veraltet(repo)
+    with pytest.raises(drive.DriveFehler, match='Ordner fehlt'):
+        drive.abgleichen(repo, FakeDrive({}).bruecke)
+    assert notiz(repo, 'notizen', '2026', 'edv', nid + '.md').meta['drive'].startswith(':Second')
