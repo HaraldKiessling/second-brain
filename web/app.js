@@ -1317,6 +1317,14 @@ async function zeigeStart() {
   zeigeVerworfen();
 }
 
+const ABRUF_ALTER_MS = 60 * 60 * 1000;
+
+function abrufFaellig(lauf, jetzt) {
+  if (!lauf) return true;
+  if (lauf.status !== 'completed') return false;
+  return jetzt - new Date(lauf.created_at).getTime() > ABRUF_ALTER_MS;
+}
+
 async function startStatus(laeufe) {
   const status = $('#ablauf-status');
   const auto = $('#auto-zeile');
@@ -1328,6 +1336,14 @@ async function startStatus(laeufe) {
       const [text, klasse] = ERGEBNIS[l.conclusion] || [STATUS[l.status] || l.status, ''];
       status.textContent = `Letzter Abruf: ${new Date(l.created_at).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}, ${text}.`;
       status.className = 'hinweis ' + klasse;
+    }
+    // GitHub startet den stuendlichen Abruf oft nur ein paar Mal am Tag.
+    // Ist der letzte Abruf aelter als eine Stunde, holt die App ihn nach.
+    if (abrufFaellig(l, Date.now())) {
+      await gh(`/repos/${zustand.repo}/actions/workflows/${MAIL_WORKFLOW}/dispatches`, {
+        method: 'POST', body: JSON.stringify({ ref: 'main' }),
+      });
+      status.textContent += ' Neuer Abruf läuft, neue Mails erscheinen in ein paar Minuten.';
     }
   } catch { /* Status ist nur Beiwerk */ }
   const grenze = Date.now() - 2 * 24 * 3600 * 1000;
